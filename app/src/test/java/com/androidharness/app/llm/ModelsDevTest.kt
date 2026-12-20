@@ -216,6 +216,22 @@ class ModelsDevTest {
             listOf("novagateway"),
             ModelsDev.speakableProviders(parsed.providers + extra).map { it.id },
         )
+        // OpenCode Go is a curated brand now, so its directory entry must not
+        // duplicate it; the separate pay-as-you-go entry stays listable.
+        val go = ModelsDev.ProviderInfo(
+            id = "opencode-go", name = "OpenCode Go",
+            api = "https://opencode.ai/inference/go/openai/v1",
+            npm = "@ai-sdk/openai-compatible", modelCount = 38,
+        )
+        val payg = ModelsDev.ProviderInfo(
+            id = "opencode", name = "OpenCode",
+            api = "https://opencode.ai/inference/openai/v1",
+            npm = "@ai-sdk/openai-compatible", modelCount = 40,
+        )
+        assertEquals(
+            listOf("opencode"),
+            ModelsDev.speakableProviders(listOf(go, payg)).map { it.id },
+        )
     }
 
     @Test

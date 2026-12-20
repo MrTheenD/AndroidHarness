@@ -103,7 +103,11 @@ object ModelCatalog {
                 val request = buildRequest(config, apiKey)
                 ProviderHeaders.client(config, httpClient).newCall(request).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        return@use Result.Failed("HTTP ${resp.code}: ${resp.message}", resp.code)
+                        // Keep the provider's own reason (entitlement, privacy
+                        // block, retired model), not just the status line.
+                        val reason = ProviderErrorText.reason(resp.body?.string().orEmpty())
+                        return@use Result.Failed(
+                            "HTTP ${resp.code}: ${reason ?: resp.message}", resp.code)
                     }
                     val body = resp.body?.string() ?: return@use Result.Failed("Empty response")
                     val entries = if (config.id == HarnessProvider.ID) HarnessProvider.parseKiloCatalog(body)
@@ -122,19 +126,20 @@ object ModelCatalog {
             .url(HarnessProvider.KILO_BASE_URL + "/models")
             .header("User-Agent", HarnessProvider.USER_AGENT).build()
         val authed = apiKey.isNotBlank() && apiKey != OpenAiCompatProvider.LOCAL_KEY
+        val baseUrl = OpenCodeGo.routedBaseUrl(config)
         val (url, requestBuilder) = when (config.type) {
             // Responses is OpenAI-only; its model listing is identical.
             ProviderType.OPENAI_COMPAT, ProviderType.OPENAI_RESPONSES ->
-                config.baseUrl.trimEnd('/') + "/models" to
+                baseUrl.trimEnd('/') + "/models" to
                     Request.Builder().apply { if (authed) header("Authorization", "Bearer $apiKey") }
 
-            ProviderType.ANTHROPIC -> config.baseUrl.trimEnd('/') + "/v1/models" to
+            ProviderType.ANTHROPIC -> baseUrl.trimEnd('/') + "/v1/models" to
                 Request.Builder()
                     .apply { if (authed) header("x-api-key", apiKey) }
                     .header("anthropic-version", "2023-06-01")
 
             ProviderType.GEMINI ->
-                config.baseUrl.trimEnd('/') + "/models" to
+                baseUrl.trimEnd('/') + "/models" to
                     Request.Builder().apply { if (authed) header("x-goog-api-key", apiKey) }
         }
         val rawRequest = requestBuilder.url(url).build()
@@ -156,18 +161,39 @@ object ModelCatalog {
                     val obj = el as? JsonObject ?: return@mapNotNull null
                     val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }
                         ?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    // Catalogs that mix model kinds (OpenCode Go lists chat,
+                    // embedding and decision models together) tag each entry;
+                    // only chat models belong in the picker.
+                    val kind = (obj["type"] as? JsonPrimitive)?.takeIf { it.isString }
+                        ?.contentOrNull?.trim()?.lowercase(java.util.Locale.ROOT)
+                    if (kind in setOf("embedding", "embeddings", "decision", "systemone")) {
+                        return@mapNotNull null
+                    }
+                    val capabilities = obj["capabilities"]?.jsonObjectOrAbsent()
+                    val capabilityReasoning = capabilities?.get("reasoning")?.jsonObjectOrAbsent()
                     val effort = obj["effort"] as? JsonObject
                     val reasoningObj = obj["reasoning"] as? JsonObject
                     val efforts = reportedEfforts(effort?.get("supported_levels")
                         ?: reasoningObj?.get("supported_efforts")
+                        ?: capabilityReasoning?.get("effort")
                         ?: obj["supported_reasoning_efforts"] ?: obj["supported_reasoning_levels"])
+                    val capabilityDefault = capabilityReasoning?.get("default")?.jsonObjectOrAbsent()
+                        ?.takeIf {
+                            (it["type"] as? JsonPrimitive)?.contentOrNull == "effort"
+                        }?.get("value")
                     val defaultEffort = ((effort?.get("default_level") ?: reasoningObj?.get("default_effort")
+                        ?: capabilityReasoning?.get("default_effort") ?: capabilityDefault
                         ?: obj["default_reasoning_effort"] ?: obj["default_reasoning_level"]) as? JsonPrimitive)
                         ?.takeIf { it.isString }?.content?.trim()?.lowercase(java.util.Locale.ROOT)
                         ?.takeIf { it in efforts.orEmpty() }
                     // OpenRouter-style capability reporting; absent elsewhere.
+                    // OpenCode reports capabilities.reasoning as an object
+                    // with a supported flag instead of a bare boolean.
+                    val capabilityReasoningSupported =
+                        (capabilityReasoning?.get("supported") as? JsonPrimitive)?.booleanOrNull
                     val reasoning = (obj["reasoning"] as? JsonPrimitive)?.booleanOrNull
-                        ?: (obj["capabilities"]?.jsonObjectOrAbsent()?.get("reasoning") as? JsonPrimitive)?.booleanOrNull
+                        ?: (capabilities?.get("reasoning") as? JsonPrimitive)?.booleanOrNull
+                        ?: capabilityReasoningSupported
                         ?: efforts?.any { it !in setOf("none", "disabled", "off") }
                         ?: obj["supported_parameters"]?.jsonArrayOrAbsent()?.let { params ->
                         params.any { p ->
@@ -175,14 +201,21 @@ object ModelCatalog {
                         }
                     }
                     // llm7 reports {"tokens":400000,"chars":null} rather than
-                    // a scalar context_window. Unknown metadata must not block setup.
+                    // a scalar context_window; OpenCode reports limit.context.
+                    // Unknown metadata must not block setup.
                     val window = obj["context_window"]
                     val ctx = sequenceOf(obj["context_length"], obj["max_tokens"], window,
-                        window.jsonObjectOrAbsent()?.get("tokens"))
-                        .mapNotNull { (it as? JsonPrimitive)?.longOrNull }.firstOrNull()
+                        window.jsonObjectOrAbsent()?.get("tokens"),
+                        obj["limit"]?.jsonObjectOrAbsent()?.get("context"))
+                        .mapNotNull { (it as? JsonPrimitive)?.longOrNull }
+                        .firstOrNull { it > 0 }
+                    val displayName = (obj["name"] as? JsonPrimitive)?.takeIf { it.isString }
+                        ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != id }
                     ModelEntry(id, reasoning, ctx,
+                        note = if (zeroCost(obj)) "Free" else null,
+                        displayName = displayName,
                         reasoningEfforts = efforts, defaultReasoningEffort = defaultEffort,
-                        reasoningReported = efforts != null,
+                        reasoningReported = efforts != null || capabilityReasoningSupported != null,
                         tools = reportedTools(obj), imageInput = reportedImageInput(obj))
                 } ?: emptyList()
 
@@ -213,18 +246,44 @@ object ModelCatalog {
     }
 
     internal fun reportedTools(obj: JsonObject): Boolean? {
+        // OpenCode shape: capabilities.tools is {supported: bool} (or a bool).
+        val capabilityTools = obj["capabilities"]?.jsonObjectOrAbsent()?.get("tools")
+        (capabilityTools as? JsonPrimitive)?.booleanOrNull?.let { return it }
+        (capabilityTools?.jsonObjectOrAbsent()?.get("supported") as? JsonPrimitive)
+            ?.booleanOrNull?.let { return it }
         val parameters = obj["supported_parameters"] as? JsonArray ?: return null
         if (parameters.any { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content == "tools" }) return true
         return false.takeIf { parameters.all { it is JsonPrimitive && it.isString } }
     }
 
-    internal fun reportedImageInput(obj: JsonObject): Boolean? = inputImages(
-        (obj["architecture"] as? JsonObject)?.get("input_modalities"),
-    )
+    internal fun reportedImageInput(obj: JsonObject): Boolean? =
+        inputImages((obj["architecture"] as? JsonObject)?.get("input_modalities"))
+            // OpenCode shape: modalities.input, with MIME-style entries.
+            ?: inputImages(obj["modalities"]?.jsonObjectOrAbsent()?.get("input"))
 
     internal fun inputImages(value: JsonElement?): Boolean? {
         val modalities = value as? JsonArray ?: return null
-        if (modalities.any { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content == "image" }) return true
+        if (modalities.any {
+                val name = (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content
+                name == "image" || name?.startsWith("image/") == true
+            }) return true
         return false.takeIf { modalities.all { it is JsonPrimitive && it.isString } }
+    }
+
+    /**
+     * True only when the catalog explicitly prices both directions at zero
+     * (OpenCode: cost.text.input.price / cost.text.output.price). A missing
+     * or partial price is unknown, never "free".
+     */
+    internal fun zeroCost(obj: JsonObject): Boolean {
+        val cost = obj["cost"]?.jsonObjectOrAbsent() ?: return false
+        fun price(value: JsonElement?): Double? =
+            (value as? JsonPrimitive)?.takeIf { !it.isString }?.contentOrNull?.toDoubleOrNull()
+        val text = cost["text"]?.jsonObjectOrAbsent()
+        val input = price(text?.get("input")?.jsonObjectOrAbsent()?.get("price"))
+            ?: price(cost["input"])
+        val output = price(text?.get("output")?.jsonObjectOrAbsent()?.get("price"))
+            ?: price(cost["output"])
+        return input == 0.0 && output == 0.0
     }
 }

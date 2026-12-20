@@ -453,7 +453,7 @@ class OpenAiCompatProvider(
     ): Request {
         val host = config.baseUrl.lowercase()
         val requestBuilder = Request.Builder()
-            .url(config.baseUrl.trimEnd('/') + "/chat/completions")
+            .url(OpenCodeGo.routedBaseUrl(config).trimEnd('/') + "/chat/completions")
         // A local server with no key must get no header at all: "Bearer local"
         // is not a credential, and some builds reject an empty one.
         if (apiKey.isNotBlank() && apiKey != LOCAL_KEY) {

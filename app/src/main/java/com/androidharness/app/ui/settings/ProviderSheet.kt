@@ -105,6 +105,13 @@ internal val ProviderBrands: List<ProviderBrand?> = listOf(
     // The newer Responses API (gpt-5/o-series first-class reasoning; some
     // latest models exist only there), same key as plain OpenAI.
     ProviderBrand("OpenAI (Responses)", ProviderType.OPENAI_RESPONSES, "https://api.openai.com/v1", true),
+    // OpenCode Go is its own catalog under /inference/go; the Zen base
+    // cannot serve Go models (including the free Beam/Iceman/SubQ ones).
+    ProviderBrand("OpenCode Go", ProviderType.OPENAI_COMPAT,
+        "https://opencode.ai/inference/go/openai/v1", true, "beam-contributor"),
+    // Same key and base, Responses wire: SubQ Savant's native protocol.
+    ProviderBrand("OpenCode Go (Responses)", ProviderType.OPENAI_RESPONSES,
+        "https://opencode.ai/inference/go/openai/v1", true, "subq-savant-1.4-free"),
     ProviderBrand("Groq", ProviderType.OPENAI_COMPAT, "https://api.groq.com/openai/v1", true),
     ProviderBrand("DeepSeek", ProviderType.OPENAI_COMPAT, "https://api.deepseek.com/v1", true),
     ProviderBrand("Together", ProviderType.OPENAI_COMPAT, "https://api.together.xyz/v1", true),

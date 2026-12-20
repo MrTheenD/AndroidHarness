@@ -166,4 +166,96 @@ class ModelCatalogTest {
         assertEquals(ModelReasoning.UNSUPPORTED, ModelReasoning.of(entries.getValue("gemini-2.5-no-thinking"), ProviderType.GEMINI))
         assertNull(entries.getValue("unknown").reasoning)
     }
+
+    // Trimmed from the live GET https://opencode.ai/inference/go/v1/models
+    // catalog (2026-12-20): Go's three free chat models plus one embedding
+    // and one decision model that must not reach the picker.
+    @Test fun openCodeGoCatalogParsesFreeChatModelsAndDropsNonChatKinds() {
+        val body = """{"data":[
+            {"id":"beam-contributor","name":"Beam Contributor","type":"chat",
+             "modalities":{"input":["text"],"output":["text"]},
+             "capabilities":{"tools":{"supported":true},
+               "reasoning":{"supported":true,"effort":["low","medium","high","xhigh","max"]}},
+             "limit":{"context":1048576,"output":131072},
+             "cost":{"text":{"input":{"price":0,"cache":{"read":0}},"output":{"price":0}}}},
+            {"id":"iceman-contributor-free","name":"Iceman Contributor Free","type":"chat",
+             "modalities":{"input":["text"],"output":["text"]},
+             "capabilities":{"tools":{"supported":true},"reasoning":{"supported":true}},
+             "limit":{"context":1048576,"input":917504,"output":131072},
+             "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
+            {"id":"subq-savant-1.4-free","name":"SubQ Savant 1.4 Free","type":"chat",
+             "modalities":{"input":["text","image/png","application/pdf"],"output":["text"]},
+             "capabilities":{"tools":{"supported":true},
+               "reasoning":{"supported":true,"default":{"type":"effort","value":"high"},
+                 "effort":["low","high","max"]}},
+             "limit":{"context":4194304,"output":4194304},
+             "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
+            {"id":"kimi-k3","name":"Kimi K3","type":"chat",
+             "modalities":{"input":["text"],"output":["text"]},
+             "capabilities":{"tools":{"supported":true},"reasoning":{"supported":true}},
+             "limit":{"context":262144,"output":65536},
+             "cost":{"text":{"input":{"price":0.6},"output":{"price":2.5}}}},
+            {"id":"text-embedding-3-small","name":"text-embedding-3-small","type":"embedding",
+             "modalities":{"input":["text"],"output":["embedding"]},
+             "capabilities":{"tools":{"supported":false},"reasoning":{"supported":false}},
+             "limit":{"context":8192,"output":0},
+             "cost":{"text":{"input":{"price":0.02},"output":{"price":0}}}},
+            {"id":"jev-1.14","name":"Jev 1.14","type":"decision",
+             "modalities":{"input":["text","image/png"],"output":["decision"]},
+             "capabilities":{"tools":{"supported":false},"reasoning":{"supported":false}},
+             "limit":{"context":64000},
+             "cost":{"text":{"input":{"price":0.042},"output":{"price":0}}}}
+        ]}"""
+        val models = ModelCatalog.parseCatalog(ProviderType.OPENAI_COMPAT, body)
+            .associateBy { it.id }
+        assertEquals(
+            setOf("beam-contributor", "iceman-contributor-free", "subq-savant-1.4-free", "kimi-k3"),
+            models.keys,
+        )
+        val beam = models.getValue("beam-contributor")
+        assertEquals("Beam Contributor", beam.displayName)
+        assertEquals(1048576L, beam.contextTokens)
+        assertEquals(true, beam.reasoning)
+        assertEquals(true, beam.reasoningReported)
+        assertEquals(listOf("low", "medium", "high", "xhigh", "max"), beam.reasoningEfforts)
+        assertEquals(true, beam.tools)
+        assertEquals(false, beam.imageInput)
+        assertEquals("Free", beam.note)
+
+        val iceman = models.getValue("iceman-contributor-free")
+        assertEquals(true, iceman.reasoning)
+        assertNull(iceman.reasoningEfforts)
+        assertEquals("Free", iceman.note)
+
+        val subq = models.getValue("subq-savant-1.4-free")
+        assertEquals(4194304L, subq.contextTokens)
+        assertEquals(listOf("low", "high", "max"), subq.reasoningEfforts)
+        assertEquals("high", subq.defaultReasoningEffort)
+        assertEquals(true, subq.imageInput)
+        assertEquals("Free", subq.note)
+
+        // Paid Go models are not marked free, and a partial zero price
+        // (free output only) never counts as free either.
+        assertNull(models.getValue("kimi-k3").note)
+        val partial = ModelCatalog.parseCatalog(ProviderType.OPENAI_COMPAT,
+            """{"data":[{"id":"half","type":"chat",
+              "cost":{"text":{"input":{"price":1},"output":{"price":0}}}}]}""").single()
+        assertNull(partial.note)
+    }
+
+    @Test fun catalogFailureKeepsTheProviderReason() = runBlocking {
+        val config = ProviderConfig("go", "OpenCode Go", ProviderType.OPENAI_COMPAT,
+            OpenCodeGo.BASE_URL, "beam-contributor")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(403).message("Forbidden")
+                .body("""{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}"""
+                    .toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val result = ModelCatalog.listModels(config, "fixture", client)
+        assertTrue(result is ModelCatalog.Result.Failed)
+        val failed = result as ModelCatalog.Result.Failed
+        assertEquals("HTTP 403: OpenCode Go subscription required.", failed.message)
+        assertEquals(403, failed.status)
+    }
 }

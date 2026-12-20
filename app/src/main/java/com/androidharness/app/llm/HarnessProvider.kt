@@ -28,7 +28,9 @@ object HarnessProvider {
     const val DEFAULT_MODEL = "kilo-auto/free"
     const val KEYLESS = "harness-keyless"
     const val SESSION_HEADER = "x-opencode-session"
-    const val USER_AGENT = "AndroidHarness"
+    // Go asks clients to identify themselves with their own versioned
+    // user agent (my-coding-agent/1.0 style), not a generic library name.
+    val USER_AGENT: String = "AndroidHarness/${com.androidharness.app.BuildConfig.VERSION_NAME}"
     val config = ProviderConfig(ID, "Harness", ProviderType.OPENAI_COMPAT, BASE_URL, DEFAULT_MODEL)
 
     /** Routing for the last successful free catalog, restored from disk on startup. */
@@ -125,6 +127,14 @@ object HarnessProvider {
      * on every wire, which used to pin the wrong protocol and produce 500s.
      */
     suspend fun probeWire(model: String, apiKey: String? = null): ProviderType? = withContext(Dispatchers.IO) {
+        // Go free models are not on Zen at all; probing there only learns
+        // "unavailable" and can pin the wrong wire. Their native wires are
+        // known: SubQ is Responses-first, the other two Chat Completions.
+        if (OpenCodeGo.isFreeModel(model)) {
+            return@withContext if (model.trim() == "subq-savant-1.4-free") {
+                ProviderType.OPENAI_RESPONSES
+            } else ProviderType.OPENAI_COMPAT
+        }
         val sessionId = UUID.randomUUID().toString()
         val key = realKey(apiKey)
         val chat = post("$BASE_URL/chat/completions", jsonBody(model), sessionId, key)

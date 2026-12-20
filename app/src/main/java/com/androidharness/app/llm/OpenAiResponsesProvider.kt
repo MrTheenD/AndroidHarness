@@ -93,7 +93,7 @@ class OpenAiResponsesProvider(
         options: RequestOptions,
     ): Request {
         val requestBuilder = Request.Builder()
-            .url(config.baseUrl.trimEnd('/') + "/responses")
+            .url(OpenCodeGo.routedBaseUrl(config).trimEnd('/') + "/responses")
             .header("Authorization", "Bearer $apiKey")
         if (HarnessProvider.isOpenCode(config)) {
             HarnessProvider.withSession(requestBuilder, options.cacheKey)

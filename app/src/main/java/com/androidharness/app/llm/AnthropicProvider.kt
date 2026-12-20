@@ -455,7 +455,7 @@ class AnthropicProvider(
         options: RequestOptions,
     ): Request {
         val requestBuilder = Request.Builder()
-            .url(config.baseUrl.trimEnd('/') + "/v1/messages")
+            .url(OpenCodeGo.routedBaseUrl(config).trimEnd('/') + "/v1/messages")
             .header("x-api-key", apiKey)
             .header("anthropic-version", "2023-06-01")
         if (HarnessProvider.isOpenCode(config)) {

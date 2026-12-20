@@ -37,4 +37,19 @@ class ProviderBrandsTest {
         assertEquals(brands.size, brands.map { it.label }.distinct().size)
         assertTrue(brands.size >= 11)
     }
+
+    @Test fun openCodeGoBrandsUseTheGoCatalogBaseAndFreeDefaults() {
+        val go = brands.single { it.label == "OpenCode Go" }
+        assertEquals(ProviderType.OPENAI_COMPAT, go.type)
+        // The Zen base cannot serve Go models; Go lives under /inference/go.
+        assertEquals("https://opencode.ai/inference/go/openai/v1", go.baseUrl)
+        assertTrue(go.needsKey)
+        assertEquals("beam-contributor", go.suggestedModel)
+
+        val responses = brands.single { it.label == "OpenCode Go (Responses)" }
+        assertEquals(ProviderType.OPENAI_RESPONSES, responses.type)
+        assertEquals(go.baseUrl, responses.baseUrl)
+        assertTrue(responses.needsKey)
+        assertEquals("subq-savant-1.4-free", responses.suggestedModel)
+    }
 }

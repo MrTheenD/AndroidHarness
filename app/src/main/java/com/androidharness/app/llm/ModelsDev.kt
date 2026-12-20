@@ -117,9 +117,11 @@ object ModelsDev {
             "api.openai.com", "api.groq.com", "api.deepseek.com", "api.together.xyz",
             "api.mistral.ai", "127.0.0.1",
         )
+        // By id, not host: opencode.ai also hosts the separate
+        // pay-as-you-go "opencode" entry, which must stay listable.
         val curatedIds = setOf(
             "openrouter", "anthropic", "google", "openai", "groq",
-            "deepseek", "togetherai", "mistral",
+            "deepseek", "togetherai", "mistral", "opencode-go",
         )
         return all.filter { info ->
             protocolFor(info.npm) != null &&

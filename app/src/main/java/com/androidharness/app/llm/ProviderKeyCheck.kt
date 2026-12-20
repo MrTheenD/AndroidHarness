@@ -67,7 +67,9 @@ object ProviderKeyCheck {
     }
 
     internal fun buildRequest(config: ProviderConfig, apiKey: String): Request {
-        val base = config.baseUrl.trimEnd('/')
+        // A Go free model saved against a Zen base checks against Go, where
+        // the model actually lives, instead of failing "unavailable".
+        val base = OpenCodeGo.routedBaseUrl(config).trimEnd('/')
         val authed = apiKey.isNotBlank() && apiKey != OpenAiCompatProvider.LOCAL_KEY
         val builder = Request.Builder()
         val (url, body) = when (config.type) {
