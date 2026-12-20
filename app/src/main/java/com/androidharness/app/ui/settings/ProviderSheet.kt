@@ -105,8 +105,13 @@ internal val ProviderBrands: List<ProviderBrand?> = listOf(
     // The newer Responses API (gpt-5/o-series first-class reasoning; some
     // latest models exist only there), same key as plain OpenAI.
     ProviderBrand("OpenAI (Responses)", ProviderType.OPENAI_RESPONSES, "https://api.openai.com/v1", true),
-    // OpenCode Go is its own catalog under /inference/go; the Zen base
-    // cannot serve Go models (including the free Beam/Iceman/SubQ ones).
+    // OpenCode pay-as-you-go: any Console API key plus credit balance, no
+    // subscription. Its zero-cost models are free-tier only inside the
+    // OpenCode app and 403 here, so the default is a paid DeepSeek.
+    ProviderBrand("OpenCode", ProviderType.OPENAI_COMPAT,
+        "https://opencode.ai/inference/openai/v1", true, "deepseek-v4.1-flash"),
+    // OpenCode Go is the subscription catalog under /inference/go; the Zen
+    // base cannot serve Go models (including the free Beam/Iceman/SubQ ones).
     ProviderBrand("OpenCode Go", ProviderType.OPENAI_COMPAT,
         "https://opencode.ai/inference/go/openai/v1", true, "beam-contributor"),
     // Same key and base, Responses wire: SubQ Savant's native protocol.

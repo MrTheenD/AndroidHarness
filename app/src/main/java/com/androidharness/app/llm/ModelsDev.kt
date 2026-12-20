@@ -121,7 +121,7 @@ object ModelsDev {
         // pay-as-you-go "opencode" entry, which must stay listable.
         val curatedIds = setOf(
             "openrouter", "anthropic", "google", "openai", "groq",
-            "deepseek", "togetherai", "mistral", "opencode-go",
+            "deepseek", "togetherai", "mistral", "opencode", "opencode-go",
         )
         return all.filter { info ->
             protocolFor(info.npm) != null &&

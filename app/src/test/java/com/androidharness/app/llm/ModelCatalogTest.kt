@@ -206,8 +206,9 @@ class ModelCatalogTest {
              "limit":{"context":64000},
              "cost":{"text":{"input":{"price":0.042},"output":{"price":0}}}}
         ]}"""
-        val models = ModelCatalog.parseCatalog(ProviderType.OPENAI_COMPAT, body)
-            .associateBy { it.id }
+        val models = ModelCatalog.parseCatalog(
+            ProviderType.OPENAI_COMPAT, body, OpenCodeGo.BASE_URL,
+        ).associateBy { it.id }
         assertEquals(
             setOf("beam-contributor", "iceman-contributor-free", "subq-savant-1.4-free", "kimi-k3"),
             models.keys,
@@ -241,6 +242,45 @@ class ModelCatalogTest {
             """{"data":[{"id":"half","type":"chat",
               "cost":{"text":{"input":{"price":1},"output":{"price":0}}}}]}""").single()
         assertNull(partial.note)
+    }
+
+    // Trimmed from the live GET https://opencode.ai/inference/v1/models
+    // catalog (2026-12-20): paid DeepSeek next to its free-tier twin. The
+    // -free model only answers inside OpenCode itself, so on the
+    // pay-as-you-go base it must not be labelled plain "Free".
+    @Test fun openCodePayAsYouGoFreeTierModelsAreNotLabelledFree() {
+        val body = """{"data":[
+            {"id":"deepseek-v4.1-flash","name":"DeepSeek V4.1 Flash 1214","type":"chat",
+             "modalities":{"input":["text","image/png"],"output":["text"]},
+             "capabilities":{"tools":{"supported":true},
+               "reasoning":{"supported":true,"effort":["low","high","max"]}},
+             "limit":{"context":1000000,"output":384000},
+             "cost":{"text":{"input":{"price":0.12,"cache":{"read":0.0024}},
+               "output":{"price":0.48}}}},
+            {"id":"deepseek-v4.1-flash-free","name":"DeepSeek V4.1 Flash 1214 Free","type":"chat",
+             "modalities":{"input":["text"],"output":["text"]},
+             "capabilities":{"tools":{"supported":true},"reasoning":{"supported":true}},
+             "limit":{"context":200000,"output":32000},
+             "cost":{"text":{"input":{"price":0},"output":{"price":0}}}}
+        ]}"""
+        val payg = ModelCatalog.parseCatalog(
+            ProviderType.OPENAI_COMPAT, body, "https://opencode.ai/inference/openai/v1",
+        ).associateBy { it.id }
+        assertNull(payg.getValue("deepseek-v4.1-flash").note)
+        assertEquals(
+            "Free in OpenCode only",
+            payg.getValue("deepseek-v4.1-flash-free").note,
+        )
+        // The same zero-cost entry on the Go catalog (or anywhere else)
+        // really is free in this app and keeps the plain label.
+        val go = ModelCatalog.parseCatalog(
+            ProviderType.OPENAI_COMPAT, body, OpenCodeGo.BASE_URL,
+        ).associateBy { it.id }
+        assertEquals("Free", go.getValue("deepseek-v4.1-flash-free").note)
+        val other = ModelCatalog.parseCatalog(
+            ProviderType.OPENAI_COMPAT, body, "https://openrouter.ai/api/v1",
+        ).associateBy { it.id }
+        assertEquals("Free", other.getValue("deepseek-v4.1-flash-free").note)
     }
 
     @Test fun catalogFailureKeepsTheProviderReason() = runBlocking {

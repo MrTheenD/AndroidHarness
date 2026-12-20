@@ -111,7 +111,7 @@ object ModelCatalog {
                     }
                     val body = resp.body?.string() ?: return@use Result.Failed("Empty response")
                     val entries = if (config.id == HarnessProvider.ID) HarnessProvider.parseKiloCatalog(body)
-                        else parseCatalog(config.type, body)
+                        else parseCatalog(config.type, body, OpenCodeGo.routedBaseUrl(config))
                     Result.Models(entries, System.currentTimeMillis() - started)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -151,8 +151,17 @@ object ModelCatalog {
         return ProviderHeaders.apply(request.newBuilder(), config).build()
     }
 
-    /** Pure parser, unit-testable without HTTP. */
-    internal fun parseCatalog(type: ProviderType, body: String): List<ModelEntry> {
+    /**
+     * Pure parser, unit-testable without HTTP. [baseUrl] only decides how a
+     * zero-cost entry is labelled: on OpenCode's pay-as-you-go catalog those
+     * are free-tier models that only answer inside OpenCode itself, while
+     * Go's zero-cost models and other providers' really are free here.
+     */
+    internal fun parseCatalog(
+        type: ProviderType,
+        body: String,
+        baseUrl: String? = null,
+    ): List<ModelEntry> {
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
             ?: return emptyList()
         return when (type) {
@@ -212,7 +221,7 @@ object ModelCatalog {
                     val displayName = (obj["name"] as? JsonPrimitive)?.takeIf { it.isString }
                         ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != id }
                     ModelEntry(id, reasoning, ctx,
-                        note = if (zeroCost(obj)) "Free" else null,
+                        note = if (zeroCost(obj)) freeNote(baseUrl) else null,
                         displayName = displayName,
                         reasoningEfforts = efforts, defaultReasoningEffort = defaultEffort,
                         reasoningReported = efforts != null || capabilityReasoningSupported != null,
@@ -285,5 +294,20 @@ object ModelCatalog {
         val output = price(text?.get("output")?.jsonObjectOrAbsent()?.get("price"))
             ?: price(cost["output"])
         return input == 0.0 && output == 0.0
+    }
+
+    /**
+     * Zero-cost label for [baseUrl]. OpenCode's pay-as-you-go catalog mixes
+     * paid models with free-tier ones that return 403 in other harnesses
+     * even with a key, so calling those "Free" would send users into a
+     * wall; Go's catalog (and every other provider) keeps the plain label.
+     */
+    internal fun freeNote(baseUrl: String?): String {
+        val uri = runCatching { java.net.URI(baseUrl?.trim().orEmpty()) }.getOrNull()
+        if (uri?.host?.lowercase() != "opencode.ai") return "Free"
+        val path = uri.path.orEmpty().trimEnd('/')
+        val go = path == "/inference/go" || path.startsWith("/inference/go/") ||
+            path == "/zen/go" || path.startsWith("/zen/go/")
+        return if (go) "Free" else "Free in OpenCode only"
     }
 }

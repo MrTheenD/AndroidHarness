@@ -38,6 +38,17 @@ class ProviderBrandsTest {
         assertTrue(brands.size >= 11)
     }
 
+    @Test fun openCodeBrandIsPayAsYouGoWithDeepSeekDefault() {
+        val payg = brands.single { it.label == "OpenCode" }
+        assertEquals(ProviderType.OPENAI_COMPAT, payg.type)
+        // Pay-as-you-go lives under /inference, Go under /inference/go; a
+        // Console key without a Go subscription only works on this one.
+        assertEquals("https://opencode.ai/inference/openai/v1", payg.baseUrl)
+        assertTrue(payg.needsKey)
+        // Paid DeepSeek, not the -free variant that 403s outside OpenCode.
+        assertEquals("deepseek-v4.1-flash", payg.suggestedModel)
+    }
+
     @Test fun openCodeGoBrandsUseTheGoCatalogBaseAndFreeDefaults() {
         val go = brands.single { it.label == "OpenCode Go" }
         assertEquals(ProviderType.OPENAI_COMPAT, go.type)
